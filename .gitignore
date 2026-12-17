@@ -32,6 +32,10 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# data received through the API (default DATA_DIR)
+/data
 
 # vercel
 .vercel

@@ -41,20 +41,6 @@ import {
 } from "lucide-react";
 
 import {
-  filterByRange,
-  getTotalPlays,
-  getUniqueSongs,
-  getUniqueArtists,
-  getTopSongs,
-  getTopArtists,
-  getPlaybackSeries,
-  getWeekSeries,
-  getMonthSeries,
-  getSongStats,
-  getArtistStats,
-} from "@/lib/admin/analytics";
-
-import {
   startOfWeek,
   endOfDay,
   endOfWeek,
@@ -62,13 +48,9 @@ import {
   addMonths,
   startOfDay,
 } from "@/lib/admin/dates";
-import {
-  NOW,
-  PLAYBACK,
-  SONGS,
-  ARTIST_NAMES,
-  SONG_BY_NUMBER,
-} from "@/lib/admin/data";
+import { useAdminData } from "./_data-context";
+import { ExportCsvButton } from "./_export";
+import { useCan } from "./_user-context";
 
 /* ------------------------------------------------------------------ */
 /*  Date helpers                                                       */
@@ -110,8 +92,9 @@ function toInputDate(d) {
   return d.toISOString().slice(0, 10);
 }
 
-function relativeTime(d) {
-  const s = Math.floor((NOW - d) / 1000);
+// now: the dataset's NOW from useAdminData()
+function relativeTime(d, now = new Date()) {
+  const s = Math.floor((now - d) / 1000);
   if (s < 60) return "just now";
   const m = Math.floor(s / 60);
   if (m < 60) return `${m} minute${m === 1 ? "" : "s"} ago`;
@@ -123,54 +106,31 @@ function relativeTime(d) {
 
 const PRESETS = [
   "Today",
-  "Yesterday",
   "This Week",
-  "Last Week",
   "This Month",
-  "Last Month",
-  "This Quarter",
   "This Year",
   "Custom Range",
 ];
 
-function resolvePreset(preset, customStart, customEnd) {
+// now: the dataset's NOW from useAdminData(), so the server render and
+// the browser agree on what "today" is
+function resolvePreset(preset, customStart, customEnd, now = new Date()) {
   switch (preset) {
     case "Today":
-      return { start: startOfDay(NOW), end: endOfDay(NOW) };
-    case "Yesterday": {
-      const y = addDays(NOW, -1);
-      return { start: startOfDay(y), end: endOfDay(y) };
-    }
+      return { start: startOfDay(now), end: endOfDay(now) };
     case "This Week":
-      return { start: startOfWeek(NOW), end: endOfDay(NOW) };
-    case "Last Week": {
-      const lw = addDays(NOW, -7);
-      return { start: startOfWeek(lw), end: endOfWeek(lw) };
-    }
+      return { start: startOfWeek(now), end: endOfDay(now) };
     case "This Month":
-      return { start: startOfMonth(NOW), end: endOfDay(NOW) };
-    case "Last Month": {
-      const lm = addMonths(NOW, -1);
-      return { start: startOfMonth(lm), end: endOfMonth(lm) };
-    }
-    case "This Quarter":
-      return {
-        start: new Date(
-          NOW.getFullYear(),
-          Math.floor(NOW.getMonth() / 3) * 3,
-          1,
-        ),
-        end: endOfDay(NOW),
-      };
+      return { start: startOfMonth(now), end: endOfDay(now) };
     case "This Year":
-      return { start: startOfYear(NOW), end: endOfDay(NOW) };
+      return { start: startOfYear(now), end: endOfDay(now) };
     case "Custom Range":
       return {
         start: startOfDay(new Date(customStart)),
         end: endOfDay(new Date(customEnd)),
       };
     default:
-      return { start: startOfWeek(NOW), end: endOfDay(NOW) };
+      return { start: startOfWeek(now), end: endOfDay(now) };
   }
 }
 // The comparison period immediately preceding a given range, same length
@@ -185,10 +145,6 @@ function pctChange(curr, prev) {
   if (prev === 0) return curr === 0 ? 0 : 100;
   return ((curr - prev) / prev) * 100;
 }
-
-/* Precompute a few dashboard defaults */
-const DEFAULT_RANGE = resolvePreset("This Week");
-const ALL_TIME_TOP_SONG = getTopSongs(PLAYBACK, 1)[0];
 
 /* ------------------------------------------------------------------ */
 /*  UI primitives                                                      */
@@ -299,22 +255,23 @@ function useSimulatedLoad(deps = []) {
 /*  Date range filter                                                  */
 /* ------------------------------------------------------------------ */
 function DateRangeFilter({ value, onChange, align = "right" }) {
+  const { NOW } = useAdminData();
   const [open, setOpen] = useState(false);
   const [customStart, setCustomStart] = useState(toInputDate(addDays(NOW, -6)));
   const [customEnd, setCustomEnd] = useState(toInputDate(NOW));
 
   function choose(preset) {
     if (preset === "Custom Range") {
-      onChange({ preset, ...resolvePreset(preset, customStart, customEnd) });
+      onChange({ preset, ...resolvePreset(preset, customStart, customEnd, NOW) });
     } else {
-      onChange({ preset, ...resolvePreset(preset) });
+      onChange({ preset, ...resolvePreset(preset, undefined, undefined, NOW) });
       setOpen(false);
     }
   }
   function applyCustom() {
     onChange({
       preset: "Custom Range",
-      ...resolvePreset("Custom Range", customStart, customEnd),
+      ...resolvePreset("Custom Range", customStart, customEnd, NOW),
     });
     setOpen(false);
   }
@@ -404,6 +361,8 @@ function DataTable({
   data,
   pageSize = 8,
   onRowClick,
+  isRowClickable,
+  exportName,
   searchPlaceholder,
   searchKeys,
   initialSort,
@@ -443,6 +402,7 @@ function DataTable({
     });
   }, [filtered, sort]);
 
+  const canExport = useCan("export");
   const totalPages = Math.max(1, Math.ceil(sorted.length / rowsPerPage));
   const clampedPage = Math.min(page, totalPages);
   const pageData = sorted.slice(
@@ -460,26 +420,31 @@ function DataTable({
 
   return (
     <div>
-      {searchKeys && (
+      {(searchKeys || canExport) && (
         <div className="mb-3 flex items-center gap-2">
-          <div className="relative w-full max-w-xs">
-            <Search
-              size={15}
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400"
-            />
-            <input
-              value={query}
-              onChange={e => {
-                setQuery(e.target.value);
-                setPage(1);
-              }}
-              placeholder={searchPlaceholder || "Search…"}
-              className="w-full rounded-lg border border-neutral-200 bg-white py-1.5 pl-8 pr-3 text-sm placeholder:text-neutral-400 focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/20"
-            />
-          </div>
-          <span className="text-xs text-neutral-400">
-            {sorted.length} result{sorted.length === 1 ? "" : "s"}
-          </span>
+          {searchKeys && (
+            <div className="relative w-full max-w-xs">
+              <Search
+                size={15}
+                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400"
+              />
+              <input
+                value={query}
+                onChange={e => {
+                  setQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder={searchPlaceholder || "Search…"}
+                className="w-full rounded-lg border border-neutral-200 bg-white py-1.5 pl-8 pr-3 text-sm placeholder:text-neutral-400 focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/20"
+              />
+            </div>
+          )}
+          {searchKeys && (
+            <span className="text-xs text-neutral-400">
+              {sorted.length} result{sorted.length === 1 ? "" : "s"}
+            </span>
+          )}
+          <ExportCsvButton rows={sorted} columns={columns} name={exportName} />
         </div>
       )}
 
@@ -522,28 +487,32 @@ function DataTable({
                 </tr>
               </thead>
               <tbody>
-                {pageData.map((row, i) => (
-                  <tr
-                    key={row.id ?? i}
-                    onClick={() => onRowClick?.(row)}
-                    className={cn(
-                      "border-b border-neutral-100 last:border-0",
-                      onRowClick && "cursor-pointer hover:bg-neutral-50",
-                    )}
-                  >
-                    {columns.map(col => (
-                      <td
-                        key={col.key}
-                        className={cn(
-                          "px-4 py-2.5 text-neutral-700",
-                          col.align === "right" && "text-right tabular-nums",
-                        )}
-                      >
-                        {col.render ? col.render(row) : row[col.key]}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {pageData.map((row, i) => {
+                  const clickable =
+                    onRowClick && (!isRowClickable || isRowClickable(row));
+                  return (
+                    <tr
+                      key={row.id ?? i}
+                      onClick={clickable ? () => onRowClick(row) : undefined}
+                      className={cn(
+                        "border-b border-neutral-100 last:border-0",
+                        clickable && "cursor-pointer hover:bg-neutral-50",
+                      )}
+                    >
+                      {columns.map(col => (
+                        <td
+                          key={col.key}
+                          className={cn(
+                            "px-4 py-2.5 text-neutral-700",
+                            col.align === "right" && "text-right tabular-nums",
+                          )}
+                        >
+                          {col.render ? col.render(row) : row[col.key]}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -741,7 +710,6 @@ export {
   ChartTooltip,
   StatCard,
   PlaybackOverviewChart,
-  DEFAULT_RANGE,
   startOfMonth,
   endOfMonth,
   startOfYear,

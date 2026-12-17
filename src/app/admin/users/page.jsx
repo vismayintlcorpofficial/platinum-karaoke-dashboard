@@ -3,14 +3,9 @@
 import { useState, Suspense, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-
 import { addDays } from "@/lib/admin/dates";
-import {
-  filterByRange,
-  getTopSongs,
-  getUserStats,
-} from "@/lib/admin/analytics";
-import { USERS, PLAYBACK, NOW } from "@/lib/admin/data";
+import { filterByRange } from "@/lib/admin/analytics";
+import { useAdminData } from "../_data-context";
 
 import {
   Card,
@@ -23,12 +18,18 @@ import {
   resolvePreset,
   fmtDateFull,
 } from "../_shared";
+import { PlaysChart, RangeBar } from "../_plays-chart";
+
+// ---------------------------------------------------------------------------
+// Users list
+// ---------------------------------------------------------------------------
 
 function Users({ goUser }) {
-  const [range, setRange] = useState({
+  const { NOW, USERS, PLAYS_BY_USER, GROUP_BY_NUMBER } = useAdminData();
+  const [range, setRange] = useState(() => ({
     preset: "This Month",
-    ...resolvePreset("This Month"),
-  });
+    ...resolvePreset("This Month", undefined, undefined, NOW),
+  }));
 
   const rows = useMemo(() => {
     const today = new Date(NOW);
@@ -37,7 +38,7 @@ function Users({ goUser }) {
     const monthAgo = addDays(NOW, -30);
     const yearAgo = addDays(NOW, -365);
     return USERS.map(user => {
-      const records = PLAYBACK.filter(record => record.userId === user.id);
+      const records = PLAYS_BY_USER.get(user.id) ?? [];
       const rangeRecords = filterByRange(records, range.start, range.end);
 
       const thisDay = records.filter(record => record.playedAt >= today).length;
@@ -55,13 +56,18 @@ function Users({ goUser }) {
         id: user.id,
         name: user.name,
         totalPlays: rangeRecords.length,
+        uniqueSongs: new Set(
+          rangeRecords.map(
+            record => GROUP_BY_NUMBER.get(record.songNumber)?.id,
+          ),
+        ).size,
         thisDay,
         thisWeek,
         thisMonth,
         thisYear,
       };
     });
-  }, [range]);
+  }, [NOW, USERS, PLAYS_BY_USER, GROUP_BY_NUMBER, range]);
 
   return (
     <div className="space-y-5">
@@ -92,6 +98,13 @@ function Users({ goUser }) {
               sortable: true,
             },
             {
+              key: "uniqueSongs",
+              label: `Song Variations (Songs Performed)`,
+              sortable: true,
+              align: "right",
+              render: r => r.uniqueSongs.toLocaleString(),
+            },
+            {
               key: "totalPlays",
               label: `Total plays (${range.preset})`,
               sortable: true,
@@ -105,19 +118,30 @@ function Users({ goUser }) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// User detail
+// ---------------------------------------------------------------------------
+
 function UserDetail({ userId, onBack }) {
-  const user = USERS.find(u => u.id === userId);
-  const [range, setRange] = useState({
+  const { NOW, USER_BY_ID, getUserStats, getTopSongs } = useAdminData();
+  const user = USER_BY_ID.get(userId);
+  const [range, setRange] = useState(() => ({
     preset: "This Year",
-    ...resolvePreset("This Year"),
-  });
+    ...resolvePreset("This Year", undefined, undefined, NOW),
+  }));
   const loading = useSimulatedLoad([userId]);
-  const stats = useMemo(() => getUserStats(userId), [userId]);
+  const stats = useMemo(() => getUserStats(userId), [getUserStats, userId]);
+
+  // One date range drives both the chart and the songs table
+  const rangeRecords = useMemo(
+    () => filterByRange(stats.records, range.start, range.end),
+    [stats, range],
+  );
 
   // One row per song: song number, title, artist, and how many times sung
   const songs = useMemo(
-    () => getTopSongs(filterByRange(stats.records, range.start, range.end)),
-    [stats, range],
+    () => getTopSongs(rangeRecords),
+    [getTopSongs, rangeRecords],
   );
 
   if (!user)
@@ -145,7 +169,7 @@ function UserDetail({ userId, onBack }) {
           </p>
         </Card>
         <StatCard
-          label="Different Songs"
+          label="Song Variations (Songs Performed)"
           value={stats.uniqueSongs.toLocaleString()}
           loading={loading}
         />
@@ -156,43 +180,25 @@ function UserDetail({ userId, onBack }) {
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard
-          label="Yearly Plays"
-          value={stats.thisYear.toLocaleString()}
-          loading={loading}
-        />
-        <StatCard
-          label="Monthly Plays"
-          value={stats.thisMonth.toLocaleString()}
-          loading={loading}
-        />
-        <StatCard
-          label="Weekly Plays"
-          value={stats.thisWeek.toLocaleString()}
-          loading={loading}
-        />
-        <StatCard
-          label="Daily Plays"
-          value={stats.thisDay.toLocaleString()}
-          loading={loading}
-        />
-      </div>
+      {/* Shared date range for the chart and the songs table */}
+      <RangeBar range={range} onChange={setRange} />
+
+      <PlaysChart
+        records={rangeRecords}
+        start={range.start}
+        end={range.end}
+        loading={loading}
+      />
 
       <Card className="p-4">
-        <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-neutral-900">
-              Songs {user.name} sang
-            </h3>
-            <p className="text-sm text-neutral-500">
-              Showing{" "}
-              <span className="font-medium text-neutral-700">
-                {range.preset}
-              </span>
-            </p>
-          </div>
-          <DateRangeFilter value={range} onChange={setRange} />
+        <div className="mb-3">
+          <h3 className="text-sm font-semibold text-neutral-900">
+            Songs {user.name} sang
+          </h3>
+          <p className="text-sm text-neutral-500">
+            Showing{" "}
+            <span className="font-medium text-neutral-700">{range.preset}</span>
+          </p>
         </div>
         {loading ? (
           <div className="space-y-2">
@@ -228,6 +234,10 @@ function UserDetail({ userId, onBack }) {
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Route
+// ---------------------------------------------------------------------------
 
 function UsersRouteContent() {
   const router = useRouter();

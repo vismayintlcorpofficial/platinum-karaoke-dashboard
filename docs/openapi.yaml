@@ -1,0 +1,540 @@
+openapi: 3.0.3
+info:
+  title: Platinum Link Data API
+  version: "1"
+  description: >
+    Receives the song catalogue, singers and song plays from karaoke machines
+    for the Platinum Link dashboard. See API.md for the full guide.
+servers:
+  - url: https://YOUR-HOST/api/v1
+  - url: http://localhost:3000/api/v1
+    description: Local development
+security:
+  - bearerKey: []
+  - headerKey: []
+  - deviceKey: []
+tags:
+  - name: Ingest
+    description: Send data
+  - name: Read
+    description: Read data back (for checking an integration)
+  - name: Status
+paths:
+  /metrics/play-log:
+    servers:
+      - url: https://YOUR-HOST
+        description: This path sits at the root of the host, not under /api/v1
+      - url: http://localhost:3000
+        description: Local development
+    post:
+      tags: [Ingest]
+      summary: Receive one playback log from the Android app
+      description: >
+        Request, success response and the 401 response follow the Korea
+        team's spec. 201 for a new log; 200 when the same log (same
+        device_id, user_id, song_number and played_at) was already received,
+        so retries are safe.
+      security:
+        - deviceKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlayLog" }
+            example:
+              user_id: "us-east-1:a1b2c3d4-e5f6-7890-1234-56789abcdef0"
+              played_at: "2026-10-13T10:00:00Z"
+              song_number: "12345"
+              song_title: Shape of You
+              artist: Ed Sheeran
+              play_count: 1
+              device_id: DEV-KARAOKE-001
+      responses:
+        "201":
+          description: Log stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlayLogResult" }
+        "200":
+          description: This log was already received; nothing new stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlayLogResult" }
+        "400":
+          description: VALIDATION_ERROR or INVALID_JSON
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlayLogError" }
+        "401":
+          description: INVALID_API_KEY
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlayLogError" }
+              example:
+                success: false
+                error_code: INVALID_API_KEY
+                message: Unauthorized request. Check x-device-api-key.
+        "413":
+          description: PAYLOAD_TOO_LARGE (over 64 KB)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlayLogError" }
+        "415":
+          description: UNSUPPORTED_MEDIA_TYPE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlayLogError" }
+        "503":
+          description: API_NOT_CONFIGURED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlayLogError" }
+  /plays:
+    post:
+      tags: [Ingest]
+      summary: Record one or more song plays
+      description: >
+        Accepts a single play, an array of plays, or { "plays": [...] }.
+        Up to 1,000 plays and 5 MB per request. Valid plays are stored,
+        invalid ones are listed in "rejected". Plays whose id was already
+        stored are skipped, so a request can be retried safely.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/Play"
+                - type: array
+                  maxItems: 1000
+                  items: { $ref: "#/components/schemas/Play" }
+                - type: object
+                  required: [plays]
+                  properties:
+                    plays:
+                      type: array
+                      minItems: 1
+                      maxItems: 1000
+                      items: { $ref: "#/components/schemas/Play" }
+            example:
+              plays:
+                - id: room3-000123
+                  songNumber: "1050"
+                  userId: USER-00001
+                  playedAt: "2026-11-26T21:15:00+08:00"
+                  room: Room 3
+                  deviceId: room-3-pc
+      responses:
+        "200":
+          description: At least one play was valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaysResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/NotConfigured" }
+    get:
+      tags: [Read]
+      summary: List stored plays, newest first
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
+        - { name: from, in: query, description: "Earliest playedAt (inclusive), ISO 8601", schema: { type: string, format: date-time } }
+        - { name: to, in: query, description: "Latest playedAt (inclusive), ISO 8601", schema: { type: string, format: date-time } }
+        - { name: songNumber, in: query, schema: { type: string } }
+        - { name: userId, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Plays
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+                  plays:
+                    type: array
+                    items: { $ref: "#/components/schemas/StoredPlay" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /songs:
+    post:
+      tags: [Ingest]
+      summary: Add or update songs in the catalogue
+      description: >
+        Accepts a single song, an array, or { "songs": [...] }. Up to 5,000
+        songs per request. The song number is the key; sending an identical
+        song again changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/Song"
+                - type: array
+                  maxItems: 5000
+                  items: { $ref: "#/components/schemas/Song" }
+                - type: object
+                  required: [songs]
+                  properties:
+                    songs:
+                      type: array
+                      minItems: 1
+                      maxItems: 5000
+                      items: { $ref: "#/components/schemas/Song" }
+            example:
+              songs:
+                - { songNumber: "1050", title: Bohemian Rhapsody, artist: Queen, type: MIDI }
+      responses:
+        "200":
+          description: At least one song was valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpsertResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/NotConfigured" }
+    get:
+      tags: [Read]
+      summary: List the catalogue, ordered by song number
+      responses:
+        "200":
+          description: Songs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+                  songs:
+                    type: array
+                    items: { $ref: "#/components/schemas/StoredSong" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /users:
+    post:
+      tags: [Ingest]
+      summary: Add or update singers
+      description: >
+        Accepts a single user, an array, or { "users": [...] }. Up to 5,000
+        users per request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/User"
+                - type: array
+                  maxItems: 5000
+                  items: { $ref: "#/components/schemas/User" }
+                - type: object
+                  required: [users]
+                  properties:
+                    users:
+                      type: array
+                      minItems: 1
+                      maxItems: 5000
+                      items: { $ref: "#/components/schemas/User" }
+            example:
+              users:
+                - { id: USER-00001, name: John Smith }
+      responses:
+        "200":
+          description: At least one user was valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpsertResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/NotConfigured" }
+    get:
+      tags: [Read]
+      summary: List users, ordered by id
+      responses:
+        "200":
+          description: Users
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+                  users:
+                    type: array
+                    items: { $ref: "#/components/schemas/StoredUser" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /stats:
+    get:
+      tags: [Status]
+      summary: Totals and the time data last arrived
+      responses:
+        "200":
+          description: Stats
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  driver: { type: string, example: file }
+                  songs: { type: integer }
+                  users: { type: integer }
+                  plays: { type: integer, description: Sum of play_count over all logs }
+                  logs: { type: integer, description: Number of stored records }
+                  lastPlayedAt: { type: string, format: date-time, nullable: true }
+                  lastReceivedAt: { type: string, format: date-time, nullable: true }
+                  authenticatedAs: { type: string, description: Name of the API key used }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /health:
+    get:
+      tags: [Status]
+      summary: Liveness check (no API key needed)
+      security: []
+      responses:
+        "200":
+          description: The server is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  version: { type: string, example: "1" }
+                  time: { type: string, format: date-time }
+components:
+  securitySchemes:
+    bearerKey:
+      type: http
+      scheme: bearer
+      description: "Authorization: Bearer <key>"
+    headerKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    deviceKey:
+      type: apiKey
+      in: header
+      name: x-device-api-key
+      description: The header the Android app sends. Accepted on every endpoint.
+  schemas:
+    PlayLog:
+      type: object
+      required: [played_at, song_number]
+      properties:
+        user_id:
+          type: string
+          maxLength: 64
+          pattern: "^[A-Za-z0-9._:@-]+$"
+          description: Cognito id, "GUEST", or an anonymous UUID. Left out = GUEST.
+        played_at:
+          type: string
+          format: date-time
+          description: ISO 8601 with a time zone. Not more than 5 minutes in the future.
+        song_number:
+          oneOf: [{ type: string }, { type: integer }]
+          description: 1 to 32 characters (letters, digits, . _ -)
+        song_title: { type: string, maxLength: 200 }
+        artist: { type: string, maxLength: 200 }
+        play_count:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 1
+          description: How many plays this log stands for.
+        device_id: { type: string, maxLength: 64 }
+    PlayLogResult:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        log_id: { type: string, example: log_5f0c1e7a9b2d4c3e8a6f1b0d9e7c5a31 }
+        timestamp: { type: string, format: date-time, example: "2026-10-13T10:00:01Z" }
+    PlayLogError:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        error_code: { type: string }
+        message: { type: string }
+        errors:
+          type: array
+          description: Only with VALIDATION_ERROR
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+    Play:
+      type: object
+      required: [songNumber, playedAt]
+      properties:
+        id:
+          type: string
+          maxLength: 100
+          pattern: "^[A-Za-z0-9._:-]+$"
+          description: Your unique id for this play. Recommended; makes retries safe.
+        songNumber:
+          oneOf: [{ type: string }, { type: integer }]
+          description: 1 to 32 characters (letters, digits, . _ -)
+        playedAt:
+          oneOf:
+            - { type: string, format: date-time }
+            - { type: number, description: Unix time in seconds or milliseconds }
+          description: >
+            When the song started. ISO 8601 with a time zone. Not more than
+            5 minutes in the future, not before the year 2000.
+        userId:
+          type: string
+          maxLength: 64
+          pattern: "^[A-Za-z0-9._:@-]+$"
+          description: Left out, the play is counted under the user GUEST.
+        userName:
+          type: string
+          maxLength: 120
+          description: Creates the user if userId is new. Never renames an existing user.
+        deviceId: { type: string, maxLength: 64 }
+        room: { type: string, maxLength: 64 }
+        title:
+          type: string
+          maxLength: 200
+          description: With artist, adds the song if its number is not in the catalogue.
+        artist: { type: string, maxLength: 200 }
+        type: { $ref: "#/components/schemas/SongType" }
+        song:
+          type: object
+          description: Alternative place for title, artist and type.
+          properties:
+            title: { type: string, maxLength: 200 }
+            artist: { type: string, maxLength: 200 }
+            type: { $ref: "#/components/schemas/SongType" }
+    Song:
+      type: object
+      required: [songNumber, title, artist]
+      properties:
+        songNumber:
+          oneOf: [{ type: string }, { type: integer }]
+          description: 1 to 32 characters (letters, digits, . _ -)
+        title: { type: string, maxLength: 200 }
+        artist: { type: string, maxLength: 200 }
+        type: { $ref: "#/components/schemas/SongType" }
+    SongType:
+      type: string
+      maxLength: 20
+      description: >
+        MIDI, Train, Chorus, RS or PRS (case does not matter). Other values
+        are kept as sent.
+      example: MIDI
+    User:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, maxLength: 64, pattern: "^[A-Za-z0-9._:@-]+$" }
+        name: { type: string, maxLength: 120 }
+    StoredPlay:
+      type: object
+      properties:
+        id: { type: string }
+        songNumber: { type: string }
+        userId: { type: string }
+        playedAt: { type: string, format: date-time, description: UTC }
+        receivedAt: { type: string, format: date-time, description: When the server stored it }
+        deviceId: { type: string }
+        room: { type: string }
+        playCount: { type: integer, description: Only for logs from /metrics/play-log }
+        songTitle: { type: string, description: Only for logs from /metrics/play-log }
+        artist: { type: string, description: Only for logs from /metrics/play-log }
+        source: { type: string, description: Name of the API key that sent it }
+    StoredSong:
+      allOf:
+        - $ref: "#/components/schemas/Song"
+        - type: object
+          properties:
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+    StoredUser:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          properties:
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+    Rejected:
+      type: object
+      properties:
+        index: { type: integer, description: Position of the item in the request, starting at 0 }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+    PlaysResult:
+      type: object
+      properties:
+        received: { type: integer }
+        accepted: { type: integer }
+        duplicates: { type: integer }
+        rejected:
+          type: array
+          items: { $ref: "#/components/schemas/Rejected" }
+        ids: { type: array, items: { type: string } }
+        duplicateIds: { type: array, items: { type: string } }
+        songsCreated: { type: integer }
+        usersCreated: { type: integer }
+    UpsertResult:
+      type: object
+      properties:
+        received: { type: integer }
+        created: { type: integer }
+        updated: { type: integer }
+        unchanged: { type: integer }
+        rejected:
+          type: array
+          items: { $ref: "#/components/schemas/Rejected" }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { type: object }
+  responses:
+    BadRequest:
+      description: invalid_json, invalid_body, empty_batch or invalid_query
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: API key missing or wrong
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooLarge:
+      description: payload_too_large (over 5 MB) or batch_too_large
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    UnsupportedMediaType:
+      description: Content-Type is not application/json
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationFailed:
+      description: No item in the request was valid; see error.details.rejected
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotConfigured:
+      description: The server has no API keys configured
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
