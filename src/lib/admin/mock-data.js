@@ -192,7 +192,8 @@ const DUPLICATE_SONGS = [
   },
   { songNumber: "5007", title: "dancing queen", artist: "ABBA", type: "RS" },
 
-  // 3. Spelling differs -> stays separate UNLESS added to SONG_GROUP_OVERRIDES
+  // 3. Spelling differs -> stays separate until grouped on the Settings
+  //    page, which suggests these as "Similar title"
   {
     songNumber: "5008",
     title: "Don't Stop Believing",
@@ -212,13 +213,27 @@ const DUPLICATE_SONGS = [
     type: "PRS",
   },
 
-  // 4. Same title, different artist -> must stay separate
+  // 4. Same title, different artist -> stays separate until grouped on
+  //    the Settings page ("Same title, different artist": here a cover)
   {
     songNumber: "5011",
     title: "Without You",
     artist: "Harry Nilsson",
     type: "MIDI",
   },
+];
+
+/* ------------------------------------------------------------------ */
+/*  TEST DATA for the Settings page: titles that differ only by an     */
+/*  apostrophe, a space or other punctuation. Not grouped              */
+/*  automatically; suggested as "Spelling difference". Kept in their   */
+/*  own list (and PRNG) so the numbers of the songs above don't move.  */
+/* ------------------------------------------------------------------ */
+const SPELLING_SONGS = [
+  { songNumber: "5012", title: "Dont Stop Me Now", artist: "Queen", type: "RS" },
+  { songNumber: "5013", title: "Rocketman", artist: "Elton John", type: "Chorus" },
+  { songNumber: "5014", title: "Its My Life", artist: "Bon Jovi", type: "PRS" },
+  { songNumber: "5015", title: "Sweet Child O Mine", artist: "Guns N Roses", type: "Train" },
 ];
 
 // Builds ~5 months of history ending on `now`. Same output as the old
@@ -302,8 +317,32 @@ function buildMockData(now) {
     });
   }
 
+  // Same again for the spelling test songs
+  const spellRand = mulberry32(90210);
+  const spellInt = (min, max) => Math.floor(spellRand() * (max - min + 1)) + min;
+  for (let dayOffset = 150; dayOffset >= 0; dayOffset--) {
+    const day = addDays(now, -dayOffset);
+    SPELLING_SONGS.forEach(song => {
+      if (spellRand() > 0.15) return;
+      const playedAt = new Date(
+        day.getFullYear(), day.getMonth(), day.getDate(),
+        spellInt(11, 23), spellInt(0, 59), spellInt(0, 59),
+      );
+      plays.push({
+        id: String(id++),
+        userId: users[spellInt(0, users.length - 1)].id,
+        songNumber: song.songNumber,
+        playedAt,
+      });
+    });
+  }
+
   return {
-    songs: [...catalogue, ...DUPLICATE_SONGS.map(s => ({ ...s }))],
+    songs: [
+      ...catalogue,
+      ...DUPLICATE_SONGS.map(s => ({ ...s })),
+      ...SPELLING_SONGS.map(s => ({ ...s })),
+    ],
     users,
     plays,
   };

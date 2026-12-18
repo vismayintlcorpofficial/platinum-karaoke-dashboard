@@ -5,6 +5,7 @@
 /*    songs.json     catalogue, one object per song number             */
 /*    users.json     singers / customers                               */
 /*    plays.ndjson   one play per line, append-only                    */
+/*    song-groups.json  song groups made on the Settings page          */
 /*                                                                     */
 /*  Good for one Node server (`npm run build && npm start`, a VPS,     */
 /*  Docker with a volume). NOT for serverless hosts such as Vercel,    */
@@ -18,6 +19,7 @@ import path from "node:path";
 const SONGS_FILE = "songs.json";
 const USERS_FILE = "users.json";
 const PLAYS_FILE = "plays.ndjson";
+const SONG_GROUPS_FILE = "song-groups.json";
 
 function dataDir() {
   // turbopackIgnore: the folder holds data, not code, so the bundler
@@ -374,4 +376,48 @@ export async function getStats() {
     lastPlayedAt,
     lastReceivedAt,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Song groups made on the Settings page. The store only keeps the    */
+/*  object; its shape and rules are in src/lib/admin/song-groups.js.   */
+/* ------------------------------------------------------------------ */
+
+// Returns the stored object, or null when nothing was saved yet.
+// Throws when the file exists but cannot be read, so a damaged file is
+// never silently replaced by an empty one.
+async function readSongGroupsFile() {
+  const file = path.join(dataDir(), SONG_GROUPS_FILE);
+  let text;
+  try {
+    text = await fs.readFile(file, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw new Error(`Could not read ${file}: ${err.message}`);
+  }
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch (err) {
+    throw new Error(`Could not read ${file}: ${err.message}`);
+  }
+}
+
+export function getSongGrouping() {
+  return exclusive(readSongGroupsFile);
+}
+
+// update(current) gets the stored object (or null) and returns the object
+// to store, or undefined to leave the file as it is. Runs after every
+// earlier write, so two admins saving at once cannot lose each other's
+// change. Resolves to whatever update returned.
+export function updateSongGrouping(update) {
+  return exclusive(async () => {
+    const next = await update(await readSongGroupsFile());
+    if (next !== undefined) {
+      await ensureDir();
+      await writeJsonAtomic(path.join(dataDir(), SONG_GROUPS_FILE), next);
+    }
+    return next;
+  });
 }

@@ -24,11 +24,16 @@ export const PAGE_ACCESS = {
   "/admin/songs": ALL,
   "/admin/artists": ALL,
   "/admin/users": ALL,
+  "/admin/settings": [ROLES.SUPER_ADMIN], // Song grouping
 };
 
 // Actions that only some roles may do.
 export const PERMISSIONS = {
   export: [ROLES.SUPER_ADMIN], // Export CSV buttons on tables
+  // Group / ungroup songs on the Settings page. Changes the numbers
+  // everyone sees, so Super Admins only. To let Admins do it too, add
+  // ROLES.ADMIN here and to "/admin/settings" above.
+  manageSongGroups: [ROLES.SUPER_ADMIN],
 };
 
 export function canAccess(role, pathname) {

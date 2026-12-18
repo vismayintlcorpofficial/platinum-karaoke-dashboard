@@ -10,10 +10,14 @@
 /*    PLAYBACK     [{ id, userId, songNumber, playedAt: Date }] newest */
 /*                 first                                               */
 /*    ARTIST_NAMES every artist in the catalogue                       */
+/*    SONG_GROUPING the song groups saved on the Settings page         */
+/*                 (shape: src/lib/admin/song-groups.js)               */
 /*  plus lookup maps (SONG_BY_NUMBER, USER_BY_ID, PLAYS_BY_SONG,       */
 /*  PLAYS_BY_USER, SONGS_BY_ARTIST) so pages never scan every play     */
 /*  once per row.                                                      */
 /* ------------------------------------------------------------------ */
+
+import { emptyGrouping, sanitizeGrouping } from "./song-groups";
 
 const UNKNOWN_ARTIST = "Unknown artist";
 
@@ -22,10 +26,12 @@ function toMs(value) {
 }
 
 // songs/users/plays: as stored (playedAt may be a Date or an ISO string)
-export function serializeDataset({ songs, users, plays, now = new Date(), meta = {} }) {
+// grouping: saved song groups, already checked by sanitizeGrouping()
+export function serializeDataset({ songs, users, plays, grouping, now = new Date(), meta = {} }) {
   return {
     now: now.getTime(),
     meta,
+    grouping: grouping ?? emptyGrouping(),
     songs: songs.map(s => [s.songNumber, s.title, s.artist, s.type ?? null]),
     users: users.map(u => [u.id, u.name]),
     plays: plays.flatMap(p => {
@@ -110,5 +116,9 @@ export function buildDataset(payload) {
     PLAYS_BY_USER: playsByUser,
     SONGS_BY_ARTIST: songsByArtist,
     ARTIST_NAMES: artistNames,
+    // Always the full, current shape, even when the payload was made by
+    // an older version of the server code (a page left open across an
+    // update): pages can rely on every field being there.
+    SONG_GROUPING: sanitizeGrouping(payload.grouping),
   };
 }

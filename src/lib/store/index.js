@@ -13,6 +13,8 @@
 /*    getStats()                  -> { driver, songs, users, plays,    */
 /*                                     logs, lastPlayedAt,             */
 /*                                     lastReceivedAt }                */
+/*    getSongGrouping()           -> object or null (Settings page)   */
+/*    updateSongGrouping(fn)      -> fn(current) returns what to store */
 /*  A stored play may carry playCount (from /metrics/play-log): it     */
 /*  then stands for that many plays. "plays" in getStats adds them up, */
 /*  "logs" is the number of stored records.                            */

@@ -61,13 +61,14 @@ Android app                    other systems
 src/app/metrics/play-log/route.js    src/app/api/v1/*/route.js
                  check the key, validate, answer in JSON
       ▼
-src/lib/store                  saves to DATA_DIR (songs.json, users.json, plays.ndjson)
+src/lib/store                  saves to DATA_DIR (songs.json, users.json, plays.ndjson,
+                               and song-groups.json from the Settings page)
       ▲
 src/app/admin/layout.js        on each page load: reads the store (or demo data)
       ▼
 src/app/admin/_data-context    hands the data to every admin page (useAdminData)
       ▼
-dashboard, songs, artists, users pages
+dashboard, songs, artists, users, settings pages
 ```
 
 ```
@@ -83,6 +84,8 @@ src/
       _shell.jsx               sidebar, header, refresh button
       _data-context.jsx        useAdminData(): data + analytics for pages
       _songs.jsx               groups versions of the same song
+      _grouping-history.jsx    wording of history entries, unread tracking for the bell
+      settings/                song grouping: page.jsx, actions.js (saving)
     login/                     sign-in page and actions
   lib/
     api/                       auth (API keys), http helpers, validation
@@ -91,6 +94,8 @@ src/
       load.js                  builds what the admin pages receive
       dataset.js               packs / unpacks that data
       analytics.js             totals, top songs, per-artist and per-user stats
+      song-groups.js           grouping rules: automatic, manual, suggestions
+      grouping-store.js        reads / saves the manual groups
       mock-data.js             demo data for DATA_SOURCE=mock
     auth/                      admin accounts, roles, session cookie
 scripts/
@@ -113,6 +118,20 @@ export default function Example() {
 ```
 
 `useAdminData()` returns the songs, users and plays, lookup maps (`SONG_BY_NUMBER`, `USER_BY_ID`, `PLAYS_BY_SONG`, `PLAYS_BY_USER`, `SONGS_BY_ARTIST`), the song groups (`SONG_GROUPS`, `GROUP_BY_NUMBER`), the analytics helpers (`getTopSongs`, `getArtistStats`, `getUserStats`, ...), the time the data was loaded (`NOW`) and `META` (source, totals, last received).
+
+### Song grouping
+
+Songs with the same title and artist (ignoring case and extra spaces) are always counted as one song. On **Settings**, a Super Admin can also group songs the automatic rule misses:
+
+- **Suggestions** lists likely matches: titles that differ only by apostrophes, spaces or punctuation, titles a typo apart or with a note in brackets, and the same title by another artist (a cover or revival). Untick the ones that don't belong and press Group these; it asks you to confirm, listing the songs and the name the group will get. Or mark the suggestion "not the same song" so it isn't offered again; that asks you to confirm too.
+- **All songs** lets you tick any songs and group them, whatever their titles. Every row that holds more than one song number has an **Ungroup** button.
+- **Your groups** is where a group is renamed, a song taken out, or the group undone. It also lists the automatic groups you ungrouped, with **Group again**.
+
+**Ungroup** works on any group, and is also on the page of a song with several versions (Songs → click the row). It always asks first, listing the songs with their title and artist. With three or more songs you tick the ones to take out (none are ticked to start with) and the rest stay grouped. A group made by hand goes back to how it was; an automatic group is split so each song number counts as its own song.
+
+**History and notifications.** Every group and ungroup is recorded with who did it and when. The **History** tab on Settings lists the newest 200 changes, and the bell in the header shows the latest ones to every admin, with a count of the changes made by someone else since they last opened it. Open pages check for new changes once a minute, so the numbers regroup and the bell updates without a reload.
+
+A group is one row on the Dashboard and Songs pages with its plays added together, and counts once in "Unique Songs". Artist totals are not changed. The groups are saved in `song-groups.json` in `DATA_DIR`; with `DATA_SOURCE=mock` they are kept in memory only. Who may open the page and change groups is set in `src/lib/auth/roles.js` (`/admin/settings` and `manageSongGroups`).
 
 ## Deploying
 

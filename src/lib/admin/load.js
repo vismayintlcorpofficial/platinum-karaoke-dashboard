@@ -13,12 +13,10 @@ import { getConfiguredKeys } from "@/lib/api/auth";
 import { generateMockData } from "./mock-data";
 import { serializeDataset } from "./dataset";
 import { addDays } from "./dates";
+import { getDataSource } from "./source";
+import { loadSongGrouping } from "./grouping-store";
 
-export function getDataSource() {
-  return (process.env.DATA_SOURCE || "live").trim().toLowerCase() === "mock"
-    ? "mock"
-    : "live";
-}
+export { getDataSource };
 
 function historyDays() {
   const raw = process.env.ADMIN_HISTORY_DAYS;
@@ -33,6 +31,7 @@ export async function loadAdminPayload() {
   if (getDataSource() === "mock") {
     return serializeDataset({
       ...generateMockData(now),
+      grouping: await loadSongGrouping(),
       now,
       meta: { source: "mock", loadedAt: now.toISOString() },
     });
@@ -40,9 +39,14 @@ export async function loadAdminPayload() {
 
   const days = historyDays();
   const since = days ? addDays(now, -days) : undefined;
-  const [snapshot, stats] = await Promise.all([getSnapshot({ since }), getStats()]);
+  const [snapshot, stats, grouping] = await Promise.all([
+    getSnapshot({ since }),
+    getStats(),
+    loadSongGrouping(),
+  ]);
   return serializeDataset({
     ...snapshot,
+    grouping,
     now,
     meta: {
       source: "live",
