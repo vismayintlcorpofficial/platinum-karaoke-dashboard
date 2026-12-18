@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  getSongGroups,
+  groupTitle,
+  groupArtist,
+  groupSearchText,
+} from "@/lib/admin/song-groups";
 
 // Local copy (not imported from ./_shared) to avoid an import cycle:
 // _shared -> _data-context -> _songs
@@ -9,55 +15,20 @@ function cn(...xs) {
 
 /* ------------------------------------------------------------------ */
 /*  Song grouping: the same song stored under several song numbers    */
-/*  Shared by the Dashboard and Songs pages so they always agree.      */
+/*  Shared by the Dashboard, Songs and Users pages so they always      */
+/*  agree. The rules live in src/lib/admin/song-groups.js:             */
+/*    automatic  same title + artist (ignoring case and extra spaces)  */
+/*    manual     joined by hand on the Settings page                   */
 /* ------------------------------------------------------------------ */
 
-// Add only confirmed exceptions here. Songs with the same override value
-// appear in one row even when their title or artist differs.
-const SONG_GROUP_OVERRIDES = {
-  // "song number": "shared-group-name",
-};
-
-function normalizeSongText(value) {
-  return value.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-function getSongGroups(songs) {
-  const groups = new Map();
-
-  songs.forEach(song => {
-    const override = SONG_GROUP_OVERRIDES[song.songNumber];
-    const key = override
-      ? `manual:${override}`
-      : `automatic:${normalizeSongText(song.title)}\u0000${normalizeSongText(song.artist)}`;
-    const group = groups.get(key);
-
-    if (group) {
-      group.songs.push(song);
-    } else {
-      groups.set(key, { id: key, songs: [song] });
-    }
-  });
-
-  return [...groups.values()];
-}
-
-
-function groupTitle(group) {
-  return [...new Set(group.songs.map(song => song.title.trim()))].join(" / ");
-}
-
-function groupArtist(group) {
-  return [...new Set(group.songs.map(song => song.artist))].join(" / ");
-}
-
 // Groups for one catalogue. Pages get these from useAdminData():
-//   SONG_GROUPS       [{ id, songs: [song, ...] }]
+//   SONG_GROUPS       [{ id, songs: [song, ...], parts, manual }]
 //   GROUP_BY_NUMBER   Map songNumber -> group
 //   getTopSongGroups  like getTopSongs, but versions of the same song
 //                     are counted together
-function buildSongIndex(songs) {
-  const SONG_GROUPS = getSongGroups(songs);
+// grouping: the groups saved on the Settings page (may be undefined)
+function buildSongIndex(songs, grouping) {
+  const SONG_GROUPS = getSongGroups(songs, grouping);
   const GROUP_BY_NUMBER = new Map(
     SONG_GROUPS.flatMap(group => group.songs.map(s => [s.songNumber, group])),
   );
@@ -77,6 +48,7 @@ function buildSongIndex(songs) {
         songNumber: group.songs.map(s => s.songNumber).join(", "),
         title: groupTitle(group),
         artist: groupArtist(group),
+        aliases: groupSearchText(group),
         types: group.songs.map(s => s.type),
         typeLabel: group.songs.map(s => s.type).join(", "),
         plays,
@@ -133,11 +105,11 @@ function VersionsTag({ count }) {
 }
 
 export {
-  SONG_GROUP_OVERRIDES,
   getSongGroups,
   buildSongIndex,
   groupTitle,
   groupArtist,
+  groupSearchText,
   TypeBadge,
   TypeBadges,
   VersionsTag,

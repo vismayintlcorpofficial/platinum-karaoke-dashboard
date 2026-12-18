@@ -1,13 +1,18 @@
 "use client";
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Ungroup } from "lucide-react";
 import { filterByRange } from "@/lib/admin/analytics";
 import { useAdminData } from "../_data-context";
+import { useCan } from "../_user-context";
+import { ungroupChoices } from "@/lib/admin/song-groups";
+import { UngroupDialog, sendUngroupChange } from "../settings/_grouping-ui";
 import {
   groupTitle,
   groupArtist,
+  groupSearchText,
   TypeBadge,
   TypeBadges,
   VersionsTag,
@@ -51,6 +56,8 @@ function SongsPage({ initialQuery, goSong }) {
         songNumber: songNumbers.join(", "),
         title: groupTitle(group),
         artist: groupArtist(group),
+        // Every spelling in the group, so search finds it by any of them
+        aliases: groupSearchText(group),
         types: group.songs.map(song => song.type),
         typeLabel: group.songs.map(song => song.type).join(", "),
         totalPlays: rangeRecords.length,
@@ -88,7 +95,7 @@ function SongsPage({ initialQuery, goSong }) {
           <DataTable
             pageSize={10}
             showPageSizeControl
-            searchKeys={["songNumber", "title", "artist", "typeLabel"]}
+            searchKeys={["songNumber", "title", "artist", "typeLabel", "aliases"]}
             searchPlaceholder="Search by number, title, artist or type…"
             initialSort={{ key: "totalPlays", dir: "desc" }}
             data={rows}
@@ -140,10 +147,22 @@ function SongsPage({ initialQuery, goSong }) {
 /*  Song detail: every version + who sang which version                */
 /* ------------------------------------------------------------------ */
 function SongDetail({ songNumber, onBack, goUser }) {
-  const { NOW, SONG_GROUPS, USER_BY_ID, playsForSongs } = useAdminData();
+  const {
+    NOW,
+    SONG_GROUPS,
+    SONG_GROUPING,
+    USER_BY_ID,
+    playsForSongs,
+    setSongGrouping,
+  } = useAdminData();
   const group = SONG_GROUPS.find(g =>
     g.songs.some(song => song.songNumber === songNumber),
   );
+  // Ungroup button (roles with "manageSongGroups", see lib/auth/roles.js)
+  const canManageGroups = useCan("manageSongGroups");
+  const [ungrouping, startUngroup] = useTransition();
+  const [ungroupNote, setUngroupNote] = useState(null); // { ok, text, detail }
+  const [confirmUngroup, setConfirmUngroup] = useState(false);
   const [range, setRange] = useState(() => ({
     preset: "This Year",
     ...resolvePreset("This Year", undefined, undefined, NOW),
@@ -172,6 +191,7 @@ function SongDetail({ songNumber, onBack, goUser }) {
         id: song.songNumber,
         songNumber: song.songNumber,
         title: song.title.trim(),
+        artist: song.artist,
         type: song.type,
         plays: records.length,
         singers: new Set(records.map(r => r.userId)).size,
@@ -208,18 +228,97 @@ function SongDetail({ songNumber, onBack, goUser }) {
       <ErrorState message={`No song with number "${songNumber}" was found.`} />
     );
 
+  // change: what was confirmed in the Ungroup dialog (all of the group,
+  // or only the songs that were left ticked). A group made by hand goes
+  // back to how it was; an automatic one is split so each song number
+  // counts on its own. Either can be put back on the Settings page.
+  function ungroup(change) {
+    startUngroup(async () => {
+      let result;
+      try {
+        result = await sendUngroupChange(change);
+      } catch {
+        result = { ok: false, error: "Could not reach the server. Try again." };
+      }
+      if (result?.ok) {
+        setSongGrouping(result.grouping);
+        setUngroupNote({
+          ok: true,
+          text: change.all
+            ? "Ungrouped."
+            : `Took ${change.removed.length} song number${change.removed.length === 1 ? "" : "s"} out of the group.`,
+          detail: change.all
+            ? "These song numbers now count as separate songs."
+            : "The rest stay grouped.",
+        });
+      } else {
+        setUngroupNote({ ok: false, text: result?.error ?? "Could not save." });
+      }
+    });
+  }
+
+  // Songs grouped on the Settings page can be by different artists
+  const severalArtists = new Set(group.songs.map(song => song.artist)).size > 1;
   const lastPlayed = allRecords[0]?.playedAt;
   const differentSingers = new Set(allRecords.map(r => r.userId)).size;
   const rangeKey = `${range.preset}-${range.start.getTime()}-${range.end.getTime()}`;
 
   return (
     <div className="space-y-5">
-      <button
-        onClick={onBack}
-        className="inline-flex items-center gap-1.5 text-sm text-neutral-500 hover:text-neutral-800"
-      >
-        <ArrowLeft size={15} /> Back to Songs
-      </button>
+      <div className="flex items-center justify-between gap-3">
+        <button
+          onClick={onBack}
+          className="inline-flex items-center gap-1.5 text-sm text-neutral-500 hover:text-neutral-800"
+        >
+          <ArrowLeft size={15} /> Back to Songs
+        </button>
+        {canManageGroups && group.songs.length > 1 && (
+          <button
+            type="button"
+            onClick={() => setConfirmUngroup(true)}
+            disabled={ungrouping}
+            title="Count each of these song numbers as its own song"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-sm font-medium text-neutral-700 shadow-sm hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Ungroup size={14} /> Ungroup
+          </button>
+        )}
+      </div>
+
+      {confirmUngroup && (
+        <UngroupDialog
+          title={groupTitle(group)}
+          choices={ungroupChoices(group, SONG_GROUPING)}
+          busy={ungrouping}
+          onCancel={() => setConfirmUngroup(false)}
+          onConfirm={change => {
+            setConfirmUngroup(false);
+            ungroup(change);
+          }}
+        />
+      )}
+
+      {ungroupNote && (
+        <p
+          role="status"
+          className={
+            ungroupNote.ok
+              ? "rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800"
+              : "rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-800"
+          }
+        >
+          {ungroupNote.text}{" "}
+          {ungroupNote.ok && (
+            <>
+              {ungroupNote.detail} To group them again, go to{" "}
+              <Link href="/admin/settings" className="font-medium underline underline-offset-2">
+                Settings
+              </Link>
+              .
+            </>
+          )}
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
         <Card className="p-5 col-span-2 lg:col-span-1">
@@ -283,6 +382,9 @@ function SongDetail({ songNumber, onBack, goUser }) {
                 render: r => <TypeBadge type={r.type} />,
               },
               { key: "title", label: "Listed As", sortable: true },
+              ...(severalArtists
+                ? [{ key: "artist", label: "Artist", sortable: true }]
+                : []),
               {
                 key: "singers",
                 label: "Singers",

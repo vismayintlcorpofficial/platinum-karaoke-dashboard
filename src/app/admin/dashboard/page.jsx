@@ -219,7 +219,7 @@ function Dashboard({ goSong, goArtist, goUser, presetSearch }) {
           ) : (
             <DataTable
               pageSize={8}
-              searchKeys={["title", "artist", "songNumber", "typeLabel"]}
+              searchKeys={["title", "artist", "songNumber", "typeLabel", "aliases"]}
               searchPlaceholder="Search song, artist, # or type…"
               onRowClick={row => goSong(row.firstNumber)}
               isRowClickable={row => row.versions > 1}

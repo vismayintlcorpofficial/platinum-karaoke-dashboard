@@ -388,7 +388,9 @@ If a song number appears more than once in one request, the last one wins.
 
 #### The same song under several numbers
 
-The dashboard groups songs whose title **and** artist match (ignoring case and extra spaces) into one row with a "versions" tag, as in the example above. Nothing special is needed in the API: just send each number as its own song. Titles spelled differently ("Don't Stop Believin'" / "Don't Stop Believing") stay separate unless they are listed in `SONG_GROUP_OVERRIDES` in `src/app/admin/_songs.jsx`.
+The dashboard groups songs whose title **and** artist match (ignoring case and extra spaces) into one row with a "versions" tag, as in the example above. Nothing special is needed in the API: just send each number as its own song.
+
+Titles written differently ("Dont Stop Believin" / "Don't Stop Believin'" / "Don't Stop Believing") and the same song by another artist stay separate until a Super Admin groups them on the **Settings** page of the dashboard. That page suggests likely matches and also lets any songs be grouped by hand. The groups are stored on the server (see [Storage](#storage)), never sent through the API, and a song number that arrives later with a title and artist already in a group joins it by itself.
 
 ---
 
@@ -668,11 +670,17 @@ Received data is kept in three files in `DATA_DIR`:
 | `users.json` | The singers |
 | `plays.ndjson` | One play per line, only ever appended to |
 
+A fourth file is written by the dashboard, not by the API:
+
+| File | Content |
+|---|---|
+| `song-groups.json` | Song groups made on the Settings page, the song numbers taken out of an automatic group with "Ungroup", the suggestions marked "not the same song", and the history of who grouped or ungrouped what (newest 200). Deleting it puts all grouping back to automatic and clears the history; plays are not affected. |
+
 This needs no database and is fine for one server (a VPS, a mini PC at the venue, Docker with a volume).
 
 - **Backup:** copy the folder. **Reset:** stop the server and delete the files.
 - **It does not work on serverless hosting** such as Vercel or Netlify. Their disk is read-only or wiped between requests, so received data would be lost. Use a normal Node server, or a database (next point).
-- **Moving to a database:** everything goes through `src/lib/store/index.js`. Write one file that exports the same eight functions (`upsertSongs`, `upsertUsers`, `insertPlays`, `listSongs`, `listUsers`, `listPlays`, `getSnapshot`, `getStats`; the signatures are listed at the top of that file) and change the single export line. No route or page needs to change.
+- **Moving to a database:** everything goes through `src/lib/store/index.js`. Write one file that exports the same ten functions (`upsertSongs`, `upsertUsers`, `insertPlays`, `listSongs`, `listUsers`, `listPlays`, `getSnapshot`, `getStats`, and `getSongGrouping`, `updateSongGrouping` for the Settings page; the signatures are listed at the top of that file) and change the single export line. No route or page needs to change.
 - **Size:** the admin pages currently work out their charts in the browser from the raw plays. That is comfortable up to roughly a few hundred thousand plays in the `ADMIN_HISTORY_DAYS` window. Well beyond that, lower `ADMIN_HISTORY_DAYS` or move the totals to the server.
 
 ---

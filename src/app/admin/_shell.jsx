@@ -1,13 +1,15 @@
 "use client";
 
 import Image from "next/image";
-import { Suspense, useState, useTransition } from "react";
+import { Suspense, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { logout } from "../login/actions";
 import { canAccess, ROLE_LABELS } from "@/lib/auth/roles";
 import { UserProvider } from "./_user-context";
 import { AdminDataProvider, useAdminData } from "./_data-context";
+import { describeEntry, timeAgo, useSeenUntil } from "./_grouping-history";
+import { fetchSongGrouping } from "./settings/actions";
 import {
   Mic2,
   ChevronLeft,
@@ -24,6 +26,7 @@ import {
   Users,
   ShieldAlert,
   RefreshCw,
+  Settings,
 } from "lucide-react";
 
 const NAV_PRIMARY = [
@@ -31,6 +34,7 @@ const NAV_PRIMARY = [
   { href: "/admin/songs", label: "Songs", icon: Music },
   { href: "/admin/artists", label: "Artists", icon: Users },
   { href: "/admin/users", label: "Users", icon: Users },
+  { href: "/admin/settings", label: "Settings", icon: Settings },
 ];
 
 const PAGE_META = {
@@ -38,6 +42,7 @@ const PAGE_META = {
   "/admin/songs": "Songs",
   "/admin/artists": "Artists",
   "/admin/users": "Users",
+  "/admin/settings": "Settings",
 };
 
 function cn(...xs) {
@@ -246,6 +251,156 @@ function SidebarContent({ collapsed, onNavigate, user }) {
   );
 }
 
+/* ------------------------------------------------------------------ */
+/*  Notifications: the newest song grouping changes (who grouped or    */
+/*  ungrouped what). The badge counts the ones made by someone else    */
+/*  since this person last opened the bell.                            */
+/* ------------------------------------------------------------------ */
+const BELL_ITEMS = 12;
+
+function NotificationBell({ user, open, onToggle, onClose }) {
+  const { SONG_GROUPING, SONG_BY_NUMBER } = useAdminData();
+  const [seenUntil, markSeen] = useSeenUntil(user.email);
+  // Taken when the bell is opened: the time for "5 min ago", and what
+  // was still new then, so those stay highlighted while it is open.
+  const [opened, setOpened] = useState({ at: 0, newAfter: "" });
+
+  // Close on a click anywhere outside, or Escape
+  const box = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = event => {
+      if (!box.current?.contains(event.target)) onClose();
+    };
+    const onKey = event => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, onClose]);
+
+  const history = SONG_GROUPING.history;
+  const isNew = (entry, after) => entry.at > after && entry.by !== user.email;
+  const unread = history.filter(entry => isNew(entry, seenUntil)).length;
+  const items = history.slice(-BELL_ITEMS).reverse();
+
+  function toggle() {
+    if (!open) {
+      setOpened({ at: Date.now(), newAfter: seenUntil });
+      markSeen(history.at(-1)?.at);
+    }
+    onToggle();
+  }
+
+  return (
+    <div className="relative" ref={box}>
+      <button
+        onClick={toggle}
+        aria-label={
+          unread > 0 ? `Notifications, ${unread} new` : "Notifications"
+        }
+        className="relative rounded-md p-2 text-neutral-500 hover:bg-neutral-100"
+      >
+        <Bell size={17} />
+        {unread > 0 && (
+          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-semibold leading-none text-white">
+            {unread > 9 ? "9+" : unread}
+          </span>
+        )}
+      </button>
+      {open && (
+        <>
+          <div className="absolute right-0 z-50 mt-2 w-80 rounded-xl border border-neutral-200 bg-white p-2 shadow-lg">
+            <p className="px-2 py-1 text-xs font-medium text-neutral-400">
+              Notifications
+            </p>
+            {items.length === 0 ? (
+              <p className="px-2 py-3 text-sm text-neutral-500">
+                Nothing yet. You will see it here when songs are grouped or
+                ungrouped.
+              </p>
+            ) : (
+              <div className="max-h-96 overflow-y-auto">
+                {items.map(entry => {
+                  const item = describeEntry(entry, SONG_BY_NUMBER);
+                  const fresh = isNew(entry, opened.newAfter);
+                  return (
+                    <div
+                      key={entry.id}
+                      className={cn(
+                        "flex gap-2 rounded-lg px-2 py-2",
+                        fresh && "bg-[var(--brand-primary)]/10",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full",
+                          fresh ? "bg-rose-500" : "bg-transparent",
+                        )}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm text-neutral-700">{item.text}</p>
+                        <p className="text-xs text-neutral-400">
+                          {entry.by === user.email ? "You" : item.who} ·{" "}
+                          {timeAgo(item.at, opened.at)}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {canAccess(user.role, "/admin/settings") && history.length > 0 && (
+              <Link
+                href="/admin/settings?tab=history"
+                onClick={onClose}
+                className="mt-1 block rounded-lg px-2 py-2 text-center text-xs font-medium text-neutral-600 hover:bg-neutral-50"
+              >
+                See all history
+              </Link>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// Asks the server once a minute for the current song groups, so a
+// change made by someone else shows up here (regrouped numbers and a
+// notification on the bell) without reloading the page. Skipped while
+// the tab is in the background.
+const GROUPING_SYNC_MS = 60 * 1000;
+
+function GroupingSync() {
+  const { SONG_GROUPING, setSongGrouping } = useAdminData();
+  useEffect(() => {
+    let stopped = false;
+    const timer = setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
+      let result;
+      try {
+        result = await fetchSongGrouping();
+      } catch {
+        return; // offline or signed out: try again next time
+      }
+      if (stopped || !result?.ok) return;
+      if (JSON.stringify(result.grouping) !== JSON.stringify(SONG_GROUPING)) {
+        setSongGrouping(result.grouping);
+      }
+    }, GROUPING_SYNC_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [SONG_GROUPING, setSongGrouping]);
+  return null;
+}
+
 function Header({ collapsed, setCollapsed, setMobileOpen, user }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -300,54 +455,15 @@ function Header({ collapsed, setCollapsed, setMobileOpen, user }) {
           />
         </form>
 
-        <div className="relative">
-          <button
-            onClick={() => {
-              setNotifOpen(v => !v);
-              setProfileOpen(false);
-            }}
-            className="relative rounded-md p-2 text-neutral-500 hover:bg-neutral-100"
-          >
-            <Bell size={17} />
-            <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-rose-500" />
-          </button>
-          {notifOpen && (
-            <>
-              <button
-                aria-hidden
-                className="fixed inset-0 z-40"
-                onClick={() => setNotifOpen(false)}
-              />
-              <div className="absolute right-0 z-50 mt-2 w-72 rounded-xl border border-neutral-200 bg-white p-2 shadow-lg">
-                <p className="px-2 py-1 text-xs font-medium text-neutral-400">
-                  Notifications
-                </p>
-                {[
-                  {
-                    t: "“Hotel California” just hit 1,000 plays",
-                    s: "2 min ago",
-                  },
-                  {
-                    t: "Playback data synced successfully",
-                    s: "3 hours ago",
-                  },
-                  {
-                    t: "New song added: “Perfect” by Ed Sheeran",
-                    s: "1 day ago",
-                  },
-                ].map((n, i) => (
-                  <div
-                    key={i}
-                    className="rounded-lg px-2 py-2 hover:bg-neutral-50"
-                  >
-                    <p className="text-sm text-neutral-700">{n.t}</p>
-                    <p className="text-xs text-neutral-400">{n.s}</p>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
+        <NotificationBell
+          user={user}
+          open={notifOpen}
+          onToggle={() => {
+            setNotifOpen(v => !v);
+            setProfileOpen(false);
+          }}
+          onClose={() => setNotifOpen(false)}
+        />
 
         <div className="relative">
           <button
@@ -419,6 +535,7 @@ export default function AdminShell({ user, data, children }) {
   return (
     <UserProvider user={user}>
       <AdminDataProvider payload={data}>
+      <GroupingSync />
       <div
         className="flex h-full min-h-screen w-full bg-neutral-50 text-neutral-900"
         style={{ fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif" }}
