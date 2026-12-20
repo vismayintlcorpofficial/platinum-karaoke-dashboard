@@ -30,27 +30,27 @@ Prefer the old built-in demo data? Set `DATA_SOURCE=mock` in `.env.local` and re
 
 ## Commands
 
-| Command | What it does |
-|---|---|
-| `npm run dev` | Development server |
-| `npm run build` then `npm start` | Production server (dashboard + API) |
-| `npm run lint` | ESLint |
-| `npm run api:key -- <name>` | Create an API key for a sender |
-| `npm run api:test -- --url <url> --key <key> --plays 300` | Send sample data to a server |
-| `node scripts/hash-password.mjs "<password>"` | Hash an admin password for `accounts.js` |
+| Command                                                   | What it does                             |
+| --------------------------------------------------------- | ---------------------------------------- |
+| `npm run dev`                                             | Development server                       |
+| `npm run build` then `npm start`                          | Production server (dashboard + API)      |
+| `npm run lint`                                            | ESLint                                   |
+| `npm run api:key -- <name>`                               | Create an API key for a sender           |
+| `npm run api:test -- --url <url> --key <key> --plays 300` | Send sample data to a server             |
+| `node scripts/hash-password.mjs "<password>"`             | Hash an admin password for `accounts.js` |
 
 ## Settings
 
 All in `.env.local` (see `.env.example` for comments):
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `AUTH_SECRET` | dev fallback | Signs the admin session cookie. Required in production (32+ characters). |
-| `INGEST_API_KEYS` | dev key | API keys as `name:key,name:key`. Required in production. |
-| `DATA_SOURCE` | `live` | `live` = data received through the API, `mock` = built-in demo data |
-| `DATA_DIR` | `./data` | Where received data is stored |
-| `ADMIN_HISTORY_DAYS` | `800` | Days of plays the admin pages load (`0` = all) |
-| `TZ` | system | Time zone for "today", weeks and months, e.g. `Asia/Singapore` |
+| Variable             | Default      | Purpose                                                                  |
+| -------------------- | ------------ | ------------------------------------------------------------------------ |
+| `AUTH_SECRET`        | dev fallback | Signs the admin session cookie. Required in production (32+ characters). |
+| `INGEST_API_KEYS`    | dev key      | API keys as `name:key,name:key`. Required in production.                 |
+| `DATA_SOURCE`        | `live`       | `live` = data received through the API, `mock` = built-in demo data      |
+| `DATA_DIR`           | `./data`     | Where received data is stored                                            |
+| `ADMIN_HISTORY_DAYS` | `800`        | Days of plays the admin pages load (`0` = all)                           |
+| `TZ`                 | system       | Time zone for "today", weeks and months, e.g. `Asia/Singapore`           |
 
 ## How it fits together
 
@@ -111,9 +111,9 @@ docs/
 import { useAdminData } from "../_data-context";
 
 export default function Example() {
-  const { PLAYBACK, SONGS, USERS, getTopSongs } = useAdminData();
-  const top = getTopSongs(PLAYBACK, 10);
-  // ...
+   const { PLAYBACK, SONGS, USERS, getTopSongs } = useAdminData();
+   const top = getTopSongs(PLAYBACK, 10);
+   // ...
 }
 ```
 
